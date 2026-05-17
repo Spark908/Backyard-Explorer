@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Backyard Explorer</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; overflow: hidden; background: #0a0a1e; }
+
+  #map { width: 100vw; height: 100vh; z-index: 1; }
+
+  /* Fog of war canvas */
+  #fog-overlay {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 500;
+  }
+
+  /* Bottom control bar */
+  #controls {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    z-index: 1000; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+    max-width: 95vw;
+  }
+  #controls button {
+    background: rgba(0,0,0,0.75); color: #fff; border: 2px solid rgba(255,255,255,0.25);
+    border-radius: 50px; padding: 10px 14px; font-size: 13px; cursor: pointer;
+    backdrop-filter: blur(10px); transition: all 0.2s; white-space: nowrap;
+  }
+  #controls button:hover, #controls button:active {
+    background: rgba(255,255,255,0.2); border-color: #fff;
+  }
+  #controls button.active {
+    background: rgba(76,175,80,0.8); border-color: #81c784;
+  }
+
+  /* Waypoint form modal */
+  #waypoint-form {
+    display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0,0,0,0.6); z-index: 2000;
+    justify-content: center; align-items: center;
+  }
+  #waypoint-form.show { display: flex; }
+  #waypoint-form .form-box {
+    background: #1a1a2e; color: #e0e0e0; border-radius: 16px;
+    padding: 24px; width: 90%; max-width: 360px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    max-height: 85vh; overflow-y: auto;
+  }
+  #waypoint-form h2 { margin-bottom: 16px; color: #fff; font-size: 18px; }
+  #waypoint-form label { display: block; margin-bottom: 4px; font-size: 13px; color: #aaa; }
+  #waypoint-form input[type="text"],
+  #waypoint-form select {
+    width: 100%; padding: 10px 12px; margin-bottom: 14px;
+    border: 1px solid #444; border-radius: 8px; background: #16213e;
+    color: #e0e0e0; font-size: 14px;
+  }
+  #waypoint-form input[type="file"] { margin-bottom: 14px; }
+  .form-buttons { display: flex; gap: 10px; justify-content: flex-end; }
+  .form-buttons button {
+    padding: 10px 20px; border: none; border-radius: 8px; cursor: pointer;
+    font-size: 14px;
+  }
+  .btn-save { background: #4caf50; color: #fff; }
+  .btn-cancel { background: #555; color: #fff; }
+
+  /* Stats bar */
+  #stats {
+    position: fixed; top: 10px; left: 10px; z-index: 1000;
+    background: rgba(0,0,0,0.7); color: #fff; padding: 10px 16px;
+    border-radius: 12px; font-size: 13px; backdrop-filter: blur(10px);
+  }
+  #stats span { color: #81c784; font-weight: bold; }
+
+  /* GPS indicator */
+  #gps-indicator {
+    position: fixed; top: 10px; right: 10px; z-index: 1000;
+    background: rgba(0,0,0,0.7); color: #fff; padding: 8px 14px;
+    border-radius: 20px; font-size: 12px; backdrop-filter: blur(10px);
+    display: flex; align-items: center; gap: 6px;
+  }
+  #gps-dot {
+    width: 10px; height: 10px; border-radius: 50%; background: #f44336;
+    animation: pulse 2s infinite;
+  }
+  #gps-dot.tracking { background: #4caf50; }
+  #gps-dot.error { background: #ff9800; }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  /* Icon picker */
+  .icon-grid {
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px;
+    margin-bottom: 14px;
+  }
+  .icon-option {
+    background: #16213e; border: 2px solid #444; border-radius: 8px;
+    padding: 8px; font-size: 22px; text-align: center; cursor: pointer;
+    transition: all 0.15s;
+  }
+  .icon-option:hover, .icon-option.selected {
+    border-color: #4caf50; background: #1b3a2a;
+  }
+
+  /* Custom leaflet marker styles */
+  .custom-marker {
+    display: flex; align-items: center; justify-content: center;
+    font-size: 28px; border-radius: 50%; width: 40px; height: 40px;
+    background: rgba(0,0,0,0.6); border: 2px solid #fff;
+    transition: transform 0.2s; cursor: pointer;
+  }
+  .custom-marker:hover { transform: scale(1.2); }
+  .custom-marker.discovered { background: rgba(76,175,80,0.8); }
+
+  /* Sound settings */
+  #sound-modal {
+    display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0,0,0,0.6); z-index: 2000;
+    justify-content: center; align-items: center;
+  }
+  #sound-modal.show { display: flex; }
+  #sound-modal .form-box {
+    background: #1a1a2e; color: #e0e0e0; border-radius: 16px;
+    padding: 24px; width: 90%; max-width: 360px;
+  }
+  #sound-modal h2 { margin-bottom: 16px; color: #fff; }
+  .sound-option {
+    display: flex; align-items: center; gap: 10px; padding: 10px;
+    border-radius: 8px; cursor: pointer; margin-bottom: 8px;
+  }
+  .sound-option:hover { background: rgba(255,255,255,0.1); }
+  .sound-option.selected { background: rgba(76,175,80,0.3); border: 1px solid #4caf50; }
+
+  /* Arrival notification */
+  #arrival-notif {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    background: rgba(76,175,80,0.95); color: #fff; padding: 20px 30px;
+    border-radius: 16px; font-size: 18px; font-weight: bold;
+    z-index: 3000; display: none; text-align: center;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+  }
+  #arrival-notif.show { display: block; animation: popIn 0.3s ease-out; }
+  @keyframes popIn {
+    from { transform: translate(-50%, -50%) scale(0.5); opacity: 0; }
+    to { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+  }
+
+  /* Custom icon preview in waypoint form */
+  #custom-icon-preview {
+    width: 60px; height: 60px; border-radius: 50%; border: 2px solid #444;
+    margin-bottom: 14px; display: none; object-fit: cover;
+  }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="stats">
+  Explored: <span id="explore-pct">0%</span> · Waypoints: <span id="wp-count">0</span> · Trail: <span id="trail-dist">0m</span>
+</div>
+
+<div id="gps-indicator">
+  <div id="gps-dot"></div>
+  <span id="gps-status">GPS Off</span>
+</div>
+
+<div id="controls">
+  <button id="btn-add" onclick="setMode('add')">📍 Add Spot</button>
+  <button id="btn-gps" onclick="toggleGPS()">📡 GPS</button>
+  <button id="btn-sound" onclick="showSoundModal()">🔔 Sound</button>
+  <button id="btn-trail" onclick="toggleTrail()">👣 Trail</button>
+  <button id="btn-clear" onclick="clearAll()">🗑️ Clear</button>
+</div>
+
+<!-- Waypoint Form -->
+<div id="waypoint-form">
+  <div class="form-box">
+    <h2>📍 New Waypoint</h2>
+    <label>Name</label>
+    <input type="text" id="wp-name" placeholder="e.g., Old Oak Tree">
+    <label>Icon</label>
+    <div class="icon-grid" id="icon-grid"></div>
+    <label>Custom Icon (optional)</label>
+    <input type="file" id="wp-custom-icon" accept="image/*" onchange="previewCustomIcon(this)">
+    <img id="custom-icon-preview" src="" alt="Preview">
+    <label>Photo (optional)</label>
+    <input type="file" id="wp-photo" accept="image/*">
+    <div class="form-buttons">
+      <button class="btn-cancel" onclick="closeForm()">Cancel</button>
+      <button class="btn-save" onclick="saveWaypoint()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Sound Selection Modal -->
+<div id="sound-modal">
+  <div class="form-box">
+    <h2>🔔 Arrival Sound</h2>
+    <div id="sound-options"></div>
+    <div class="form-buttons" style="margin-top:16px">
+      <button class="btn-cancel" onclick="closeSoundModal()">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Arrival Notification -->
+<div id="arrival-notif">🎉 You arrived!</div>
+
+<script>
+// ============================================================
+// CONFIGURATION & STATE
+// ============================================================
+const ICONS = ['🌳','🪨','💧','🏠','🔥','⭐','🌺','🦌','🍄','🏕️','🎣','🌅','🗿','🎯','🏔️','🌊','🦅','🐻','🍂','🌲','🎪','🔮'];
+
+// Nature/whimsical sound presets
+const SOUND_PRESETS = {
+  chime:      { name: '🔔 Wind Chime',       freq: [523, 659, 784], dur: 0.6, type: 'sine' },
+  fanfare:    { name: '🎺 Forest Horn',       freq: [392, 494, 587, 784], dur: 0.8, type: 'triangle' },
+  ping:       { name: '💧 Water Drop',        freq: [880, 1100], dur: 0.3, type: 'sine' },
+  magic:      { name: '✨ Fairy Dust',        freq: [440, 554, 659, 880, 1100], dur: 1.0, type: 'sine' },
+  retro:      { name: '👾 Retro',             freq: [220, 330, 440], dur: 0.4, type: 'square' },
+  nature:     { name: '🐦 Bird Call',         freq: [1200, 1600, 1400, 1800], dur: 0.5, type: 'sine' },
+  owl:        { name: '🦉 Owl Hoot',          freq: [300, 280, 260], dur: 0.8, type: 'sine' },
+  stream:     { name: '🌊 Stream',            freq: [600, 800, 700, 900, 850], dur: 0.7, type: 'triangle' },
+  cricket:    { name: '🦗 Cricket',           freq: [4400, 4200, 4400, 4600], dur: 0.6, type: 'square' },
+  thunder:    { name: '⛈️ Distant Thunder',   freq: [80, 60, 100], dur: 1.2, type: 'sawtooth' },
+  bell:       { name: '🔔 Temple Bell',       freq: [220, 440, 660], dur: 1.5, type: 'sine' },
+  whoosh:     { name: '🌬️ Wind Whoosh',      freq: [200, 400, 600], dur: 0.8, type: 'sine' }
+};
+
+let state = {
+  waypoints: [],
+  discovered: [],
+  trailPoints: [],
+  selectedIcon: '🌳',
+  selectedSound: 'chime',
+  gpsActive: false,
+  trailActive: false,
+  watchId: null,
+  currentLat: null,
+  currentLng: null,
+  revealRadius: 50,
+  clickLat: null,
+  clickLng: null,
+  totalTrailDist: 0,
+  customIconDataUrl: null
+};
+
+// ============================================================
+// MAP INITIALIZATION
+// ============================================================
+const map = L.map('map', {
+  zoomControl: false,
+  attributionControl: true
+}).setView([0, 0], 16);
+
+// Dark map tiles (CartoDB Dark)
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  maxZoom: 19,
+  attribution: '© OpenStreetMap © CARTO'
+}).addTo(map);
+
+L.control.zoom({ position: 'topright' }).addTo(map);
+
+// Fog of war canvas
+const fogCanvas = document.createElement('canvas');
+fogCanvas.id = 'fog-overlay';
+document.body.appendChild(fogCanvas);
+let fogCtx = fogCanvas.getContext('2d');
+let fogData = {}; // key: "lat,lng" (rounded to 0.001) → 0=fog, 1=revealed
+
+function resizeFog() {
+  fogCanvas.width = window.innerWidth;
+  fogCanvas.height = window.innerHeight;
+  drawFog();
+}
+window.addEventListener('resize', resizeFog);
+resizeFog();
+
+function fogKey(lat, lng) {
+  return `${lat.toFixed(3)},${lng.toFixed(3)}`;
+}
+
+function revealAround(lat, lng, radiusMeters) {
+  const latStep = 0.001; // ~111m at equator
+  const lngStep = 0.001;
+  const latRange = Math.ceil(radiusMeters / 111 / latStep) || 1;
+  const lngRange = Math.ceil(radiusMeters / (111 * Math.cos(lat * Math.PI/180)) / lngStep) || 1;
+
+  for (let dl = -latRange; dl <= latRange; dl++) {
+    for (let dlng = -lngRange; dlng <= lngRange; dlng++) {
+      const checkLat = lat + dl * latStep;
+      const checkLng = lng + dlng * lngStep;
+      const dist = getDistance(lat, lng, checkLat, checkLng);
+      if (dist <= radiusMeters) {
+        fogData[fogKey(checkLat, checkLng)] = 1;
+      }
+    }
+  }
+  drawFog();
+}
+
+function drawFog() {
+  const w = fogCanvas.width;
+  const h = fogCanvas.height;
+  fogCtx.clearRect(0, 0, w, h);
+
+  // Layer 1: Base fog — semi-transparent dark blue-gray
+  fogCtx.fillStyle = 'rgba(8, 12, 28, 0.92)';
+  fogCtx.fillRect(0, 0, w, h);
+
+  // Layer 2: Wispy fog clouds using radial gradients
+  fogCtx.globalCompositeOperation = 'source-over';
+  const time = Date.now() * 0.0001; // slow animation
+
+  // Draw wispy fog patches (these are the "holes" where we cut out fog)
+  // We use destination-out to cut holes in the fog
+
+  // Reveal around discovered waypoints
+  state.discovered.forEach(d => {
+    const point = map.latLngToContainerPoint(L.latLng(d.lat, d.lng));
+    const radius = Math.max(80, getMapScale() * 0.003);
+    const grad = fogCtx.createRadialGradient(point.x, point.y, 0, point.x, point.y, radius);
+    grad.addColorStop(0, 'rgba(0,0,0,1)');
+    grad.addColorStop(0.5, 'rgba(0,0,0,0.7)');
+    grad.addColorStop(0.8, 'rgba(0,0,0,0.3)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    fogCtx.globalCompositeOperation = 'destination-out';
+    fogCtx.fillStyle = grad;
+    fogCtx.beginPath();
+    fogCtx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+    fogCtx.fill();
+  });
+
+  // Reveal around GPS if active
+  if (state.gpsActive && state.currentLat !== null) {
+    const point = map.latLngToContainerPoint(L.latLng(state.currentLat, state.currentLng));
+    const radius = Math.max(100, getMapScale() * 0.004);
+    const grad = fogCtx.createRadialGradient(point.x, point.y, 0, point.x, point.y, radius);
+    grad.addColorStop(0, 'rgba(0,0,0,1)');
+    grad.addColorStop(0.4, 'rgba(0,0,0,0.6)');
+    grad.addColorStop(0.7, 'rgba(0,0,0,0.2)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    fogCtx.globalCompositeOperation = 'destination-out';
+    fogCtx.fillStyle = grad;
+    fogCtx.beginPath();
+    fogCtx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+    fogCtx.fill();
+  }
+
+  // Reveal around individual fogData points (grid-based reveal)
+  const pixelStep = Math.max(4, getMapScale() * 0.0004);
+  fogCtx.globalCompositeOperation = 'destination-out';
+  fogCtx.fillStyle = 'rgba(0,0,0,0.8)';
+  for (const key in fogData) {
+    if (fogData[key]) {
+      const [lat, lng] = key.split(',').map(Number);
+      const point = map.latLngToContainerPoint(L.latLng(lat, lng));
+      fogCtx.beginPath();
+      fogCtx.arc(point.x, point.y, pixelStep, 0, Math.PI * 2);
+      fogCtx.fill();
+    }
+  }
+
+  // Layer 3: Add some "fog tendrils" around revealed edges for realism
+  fogCtx.globalCompositeOperation = 'source-over';
+  state.discovered.forEach(d => {
+    const point = map.latLngToContainerPoint(L.latLng(d.lat, d.lng));
+    const radius = Math.max(80, getMapScale() * 0.003);
+    // Draw wispy fog around the edges of revealed areas
+    for (let a = 0; a < Math.PI * 2; a += 0.3) {
+      const offsetX = Math.cos(a + time * 2) * radius * 1.1;
+      const offsetY = Math.sin(a + time * 2) * radius * 1.1;
+      const grad = fogCtx.createRadialGradient(
+        point.x + offsetX, point.y + offsetY, 0,
+        point.x + offsetX, point.y + offsetY, radius * 0.3
+      );
+      grad.addColorStop(0, 'rgba(15, 20, 40, 0.3)');
+      grad.addColorStop(1, 'rgba(15, 20, 40, 0)');
+      fogCtx.fillStyle = grad;
+      fogCtx.beginPath();
+      fogCtx.arc(point.x + offsetX, point.y + offsetY, radius * 0.3, 0, Math.PI * 2);
+      fogCtx.fill();
+    }
+  });
+
+  // Reset composite mode
+  fogCtx.globalCompositeOperation = 'source-over';
+
+  // Update stats
+  const totalPoints = Object.keys(fogData).length;
+  const revealed = Object.values(fogData).filter(v => v).length;
+  const pct = totalPoints > 0 ? Math.round((revealed / totalPoints) * 100) : 0;
+  document.getElementById('explore-pct').textContent = pct + '%';
+  document.getElementById('wp-count').textContent = state.waypoints.length;
+  document.getElementById('trail-dist').textContent = Math.round(state.totalTrailDist) + 'm';
+}
+
+function getMapScale() {
+  const bounds = map.getBounds();
+  const point = map.latLngToContainerPoint(bounds.getNorthWest());
+  return Math.max(point.x, point.y);
+}
+
+function getDistance(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLng = (lng2 - lng1) * Math.PI / 180;
+  const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+            Math.cos(lat1 * Math.PI/180) * Math.cos(lat2 * Math.PI/180) *
+            Math.sin(dLng/2) * Math.sin(dLng/2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+}
+
+// ============================================================
+// GPS TRACKING
+// ============================================================
+let gpsMarker = null;
+let trailLine = null;
+
+function toggleGPS() {
+  state.gpsActive = !state.gpsActive;
+  const btn = document.getElementById('btn-gps');
+  const dot = document.getElementById('gps-dot');
+  const status = document.getElementById('gps-status');
+
+  if (state.gpsActive) {
+    btn.classList.add('active');
+    dot.classList.add('tracking');
+    status.textContent = 'Tracking';
+
+    if (!navigator.geolocation) {
+      alert('Geolocation not supported by this browser.');
+      return;
+    }
+
+    state.watchId = navigator.geolocation.watchPosition(
+      onGPSUpdate, onGPSError, { enableHighAccuracy: true, maximumAge: 3000 }
+    );
+  } else {
+    btn.classList.remove('active');
+    dot.classList.remove('tracking');
+    status.textContent = 'GPS Off';
+    if (state.watchId !== null) {
+      navigator.geolocation.clearWatch(state.watchId);
+      state.watchId = null;
+    }
+    if (gpsMarker) {
+      map.removeLayer(gpsMarker);
+      gpsMarker = null;
+    }
+  }
+  drawFog();
+}
+
+function onGPSUpdate(position) {
+  const lat = position.coords.latitude;
+  const lng = position.coords.longitude;
+  const accuracy = position.coords.accuracy || 10;
+
+  state.currentLat = lat;
+  state.currentLng = lng;
+
+  // Reveal area around GPS (use accuracy to avoid over-revealing)
+  const revealR = Math.max(state.revealRadius, accuracy * 2);
+  revealAround(lat, lng, revealR);
+
+  // Update GPS marker
+  if (!gpsMarker) {
+    const gpsIcon = L.divIcon({
+      html: '<div style="width:16px;height:16px;background:#2196f3;border:3px solid #fff;border-radius:50%;box-shadow:0 0 10px rgba(33,150,243,0.8)"></div>',
+      className: '', iconSize: [16, 16], iconAnchor: [8, 8]
+    });
+    gpsMarker = L.marker([lat, lng], { icon: gpsIcon, zIndexOffset: 1000 }).addTo(map);
+  } else {
+    gpsMarker.setLatLng([lat, lng]);
+  }
+
+  map.setView([lat, lng], map.getZoom(), { animate: true });
+
+  // Trail: record point if we've moved enough
+  if (state.trailActive && state.trailPoints.length > 0) {
+    const last = state.trailPoints[state.trailPoints.length - 1];
+    const dist = getDistance(last.lat, last.lng, lat, lng);
+    if (dist > 3) { // Only record if moved 3+ meters
+      state.trailPoints.push({ lat, lng, ts: Date.now() });
+      state.totalTrailDist += dist;
+      updateTrailLine();
+    }
+  } else if (state.trailActive && state.trailPoints.length === 0) {
+    state.trailPoints.push({ lat, lng, ts: Date.now() });
+    updateTrailLine();
+  }
+
+  // Check waypoint arrivals
+  checkWaypointArrivals(lat, lng);
+}
+
+function onGPSError(err) {
+  console.warn('GPS Error:', err);
+  const dot = document.getElementById('gps-dot');
+  const status = document.getElementById('gps-status');
+  dot.classList.add('error');
+  status.textContent = 'GPS Error';
+}
+
+function checkWaypointArrivals(lat, lng) {
+  state.waypoints.forEach(wp => {
+    const dist = getDistance(lat, lng, wp.lat, wp.lng);
+    if (dist < 10 && !wp.arrived) {
+      wp.arrived = true;
+      playSound(state.selectedSound);
+      showArrivalNotif(wp.name);
+    }
+  });
+}
+
+function updateTrailLine() {
+  // Remove old trail line
+  if (trailLine) {
+    map.removeLayer(trailLine);
+  }
+
+  if (state.trailPoints.length < 2) return;
+
+  const latlngs = state.trailPoints.map(p => [p.lat, p.lng]);
+
+  // Draw trail as a glowing blue line
+  trailLine = L.polyline(latlngs, {
+    color: '#2196f3',
+    weight: 4,
+    opacity: 0.8,
+    smoothFactor: 1
+  }).addTo(map);
+
+  // Add a thicker semi-transparent glow underneath
+  L.polyline(latlngs, {
+    color: '#2196f3',
+    weight: 12,
+    opacity: 0.15,
+    smoothFactor: 1
+  }).addTo(map);
+}
+
+// ============================================================
+// TRAIL TOGGLE
+// ============================================================
+function toggleTrail() {
+  state.trailActive = !state.trailActive;
+  const btn = document.getElementById('btn-trail');
+  const status = document.getElementById('gps-status');
+
+  if (state.trailActive) {
+    btn.classList.add('active');
+    status.textContent = state.gpsActive ? 'Tracking + Trail' : 'Trail Only';
+    // If GPS is already active, start recording trail points
+    if (state.currentLat !== null && state.currentLng !== null) {
+      state.trailPoints = [{ lat: state.currentLat, lng: state.currentLng, ts: Date.now() }];
+      updateTrailLine();
+    }
+  } else {
+    btn.classList.remove('active');
+    status.textContent = state.gpsActive ? 'Tracking' : 'No GPS';
+    // Clear trail display but keep points
+    if (trailLine) {
+      map.removeLayer(trailLine);
+      trailLine = null;
+    }
+  }
+}
+
+// ============================================================
+// SOUND
+// ============================================================
+let audioCtx = null;
+
+function getAudioCtx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+
+function playSound(presetKey) {
+  const preset = SOUND_PRESETS[presetKey];
+  if (!preset) return;
+  const ctx = getAudioCtx();
+  const now = ctx.currentTime;
+
+  preset.freq.forEach((freq, i) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = preset.type || 'sine';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.3, now + i * 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.12 + preset.dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now + i * 0.12);
+    osc.stop(now + i * 0.12 + preset.dur);
+  });
+}
+
+function showSoundModal() {
+  const modal = document.getElementById('sound-modal');
+  const container = document.getElementById('sound-options');
+  container.innerHTML = '';
+
+  Object.entries(SOUND_PRESETS).forEach(([key, val]) => {
+    const div = document.createElement('div');
+    div.className = 'sound-option' + (state.selectedSound === key ? ' selected' : '');
+    div.innerHTML = `<span>${val.name}</span>`;
+    div.onclick = () => {
+      state.selectedSound = key;
+      playSound(key);
+      container.querySelectorAll('.sound-option').forEach(s => s.classList.remove('selected'));
+      div.classList.add('selected');
+    };
+    container.appendChild(div);
+  });
+
+  modal.classList.add('show');
+}
+
+function closeSoundModal() {
+  document.getElementById('sound-modal').classList.remove('show');
+}
+
+// ============================================================
+// WAYPOINTS
+// ============================================================
+function setMode(mode) {
+  if (mode === 'add') {
+    document.getElementById('waypoint-form').classList.add('show');
+    document.getElementById('wp-name').value = '';
+    document.getElementById('wp-photo').value = '';
+    document.getElementById('wp-custom-icon').value = '';
+    document.getElementById('custom-icon-preview').style.display = 'none';
+    state.selectedIcon = '🌳';
+    state.customIconDataUrl = null;
+    renderIconGrid();
+  }
+}
+
+function renderIconGrid() {
+  const grid = document.getElementById('icon-grid');
+  grid.innerHTML = '';
+  ICONS.forEach(icon => {
+    const div = document.createElement('div');
+    div.className = 'icon-option' + (icon === state.selectedIcon ? ' selected' : '');
+    div.textContent = icon;
+    div.onclick = () => {
+      state.selectedIcon = icon;
+      state.customIconDataUrl = null;
+      document.getElementById('custom-icon-preview').style.display = 'none';
+      renderIconGrid();
+    };
+    grid.appendChild(div);
+  });
+}
+
+function previewCustomIcon(input) {
+  if (input.files && input.files[0]) {
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      state.customIconDataUrl = e.target.result;
+      const preview = document.getElementById('custom-icon-preview');
+      preview.src = e.target.result;
+      preview.style.display = 'block';
+      state.selectedIcon = null; // no emoji selected
+      renderIconGrid();
+    };
+    reader.readAsDataURL(input.files[0]);
+  }
+}
+
+function closeForm() {
+  document.getElementById('waypoint-form').classList.remove('show');
+}
+
+function saveWaypoint() {
+  const name = document.getElementById('wp-name').value.trim() || 'Unnamed Spot';
+  const photoInput = document.getElementById('wp-photo');
+  let photoData = null;
+
+  if (photoInput.files.length > 0) {
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      photoData = e.target.result;
+      addWaypoint(name, photoData);
+    };
+    reader.readAsDataURL(photoInput.files[0]);
+  } else {
+    addWaypoint(name, null);
+  }
+}
+
+function addWaypoint(name, photoData) {
+  const lat = state.clickLat;
+  const lng = state.clickLng;
+
+  if (lat === null || lng === null) {
+    alert('Please tap the map to place a waypoint first.');
+    return;
+  }
+
+  const wp = {
+    id: Date.now(),
+    name,
+    icon: state.selectedIcon || '📍',
+    customIcon: state.customIconDataUrl || null,
+    lat, lng,
+    photo: photoData,
+    arrived: false
+  };
+
+  state.waypoints.push(wp);
+  state.discovered.push({ lat, lng });
+
+  // Reveal around waypoint
+  revealAround(lat, lng, 30);
+
+  // Add marker
+  let markerHtml = '';
+  if (wp.customIcon) {
+    markerHtml = `<img src="${wp.customIcon}" style="width:36px;height:36px;border-radius:50%;border:2px solid #fff;">`;
+  } else {
+    markerHtml = wp.icon;
+  }
+
+  const markerIcon = L.divIcon({
+    html: `<div class="custom-marker discovered">${markerHtml}</div>`,
+    className: '', iconSize: [40, 40], iconAnchor: [20, 20]
+  });
+
+  const marker = L.marker([lat, lng], { icon: markerIcon }).addTo(map);
+  marker._wpId = wp.id;
+  marker.bindPopup(`
+    <div style="text-align:center; min-width:150px;">
+      ${wp.customIcon ? `<img src="${wp.customIcon}" style="width:64px;height:64px;border-radius:50%;border:2px solid #fff;margin-bottom:8px;">` : `<div style="font-size:32px;">${wp.icon}</div>`}
+      <strong style="font-size:16px;">${name}</strong>
+      ${photoData ? `<br><img src="${photoData}" style="max-width:100%; border-radius:8px; margin-top:8px;">` : ''}
+      <br><button onclick="removeWaypoint(${wp.id})" style="margin-top:8px; padding:4px 12px; background:#f44336; color:#fff; border:none; border-radius:6px; cursor:pointer;">Remove</button>
+    </div>
+  `);
+
+  closeForm();
+  saveState();
+  drawFog();
+}
+
+function removeWaypoint(id) {
+  state.waypoints = state.waypoints.filter(wp => wp.id !== id);
+  // Remove marker from map
+  map.eachLayer(layer => {
+    if (layer._wpId === id) map.removeLayer(layer);
+  });
+  saveState();
+  drawFog();
+}
+
+// ============================================================
+// MAP CLICK HANDLER
+// ============================================================
+let clickMarker = null;
+
+map.on('click', function(e) {
+  state.clickLat = e.latlng.lat;
+  state.clickLng = e.latlng.lng;
+
+  // Show placement indicator
+  if (clickMarker) map.removeLayer(clickMarker);
+  clickMarker = L.circleMarker(e.latlng, {
+    radius: 8, color: '#4caf50', fillColor: '#4caf50',
+    fillOpacity: 0.5, weight: 2
+  }).addTo(map);
+
+  // If in add mode, open form
+  if (document.getElementById('waypoint-form').classList.contains('show')) {
+    // form is already open
+  } else {
+    // Just reveal this spot a bit
+    revealAround(e.latlng.lat, e.latlng.lng, 20);
+    drawFog();
+  }
+});
+
+// ============================================================
+// CLEAR ALL
+// ============================================================
+function clearAll() {
+  if (!confirm('Clear all waypoints, trail, and progress? This cannot be undone.')) return;
+  state.waypoints = [];
+  state.discovered = [];
+  state.trailPoints = [];
+  state.totalTrailDist = 0;
+  fogData = {};
+  saveState();
+  drawFog();
+
+  if (trailLine) {
+    map.removeLayer(trailLine);
+    trailLine = null;
+  }
+  if (gpsMarker) {
+    map.removeLayer(gpsMarker);
+    gpsMarker = null;
+  }
+  if (clickMarker) { map.removeLayer(clickMarker); clickMarker = null; }
+}
+
+// ============================================================
+// PERSISTENCE
+// ============================================================
+function saveState() {
+  try {
+    localStorage.setItem('backyard-explorer', JSON.stringify({
+      waypoints: state.waypoints,
+      discovered: state.discovered,
+      trailPoints: state.trailPoints,
+      totalTrailDist: state.totalTrailDist
+    }));
+  } catch(e) {
+    console.warn('localStorage full or unavailable:', e);
+  }
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem('backyard-explorer');
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    state.waypoints = data.waypoints || [];
+    state.discovered = data.discovered || [];
+    state.trailPoints = data.trailPoints || [];
+    state.totalTrailDist = data.totalTrailDist || 0;
+
+    // Restore fog data
+    state.discovered.forEach(d => {
+      fogData[fogKey(d.lat, d.lng)] = 1;
+    });
+
+    // Restore markers
+    state.waypoints.forEach(wp => {
+      wp.arrived = wp.arrived || false;
+      let markerHtml = '';
+      if (wp.customIcon) {
+        markerHtml = `<img src="${wp.customIcon}" style="width:36px;height:36px;border-radius:50%;border:2px solid #fff;">`;
+      } else {
+        markerHtml = wp.icon;
+      }
+      const markerIcon = L.divIcon({
+        html: `<div class="custom-marker discovered">${markerHtml}</div>`,
+        className: '', iconSize: [40, 40], iconAnchor: [20, 20]
+      });
+      const marker = L.marker([wp.lat, wp.lng], { icon: markerIcon }).addTo(map);
+      marker._wpId = wp.id;
+      marker.bindPopup(`
+        <div style="text-align:center; min-width:150px;">
+          ${wp.customIcon ? `<img src="${wp.customIcon}" style="width:64px;height:64px;border-radius:50%;border:2px solid #fff;margin-bottom:8px;">` : `<div style="font-size:32px;">${wp.icon}</div>`}
+          <strong style="font-size:16px;">${wp.name}</strong>
+          ${wp.photo ? `<br><img src="${wp.photo}" style="max-width:100%; border-radius:8px; margin-top:8px;">` : ''}
+          <br><button onclick="removeWaypoint(${wp.id})" style="margin-top:8px; padding:4px 12px; background:#f44336; color:#fff; border:none; border-radius:6px; cursor:pointer;">Remove</button>
+        </div>
+      `);
+    });
+
+    // Restore trail line
+    if (state.trailPoints.length >= 2) {
+      const latlngs = state.trailPoints.map(p => [p.lat, p.lng]);
+      trailLine = L.polyline(latlngs, {
+        color: '#2196f3', weight: 4, opacity: 0.8, smoothFactor: 1
+      }).addTo(map);
+      L.polyline(latlngs, {
+        color: '#2196f3', weight: 12, opacity: 0.15, smoothFactor: 1
+      }).addTo(map);
+    }
+
+    drawFog();
+  } catch(e) {
+    console.warn('Failed to load state:', e);
+  }
+}
+
+// ============================================================
+// NOTIFICATION
+// ============================================================
+function showArrivalNotif(name) {
+  const el = document.getElementById('arrival-notif');
+  el.innerHTML = `🎉 You arrived at<br><strong>${name}</strong>`;
+  el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 3000);
+}
+
+// ============================================================
+// INIT
+// ============================================================
+loadState();
+
+// Try to center on last known GPS or default to a neutral zoom
+if (state.currentLat && state.currentLng) {
+  map.setView([state.currentLat, state.currentLng], 17);
+} else {
+  // Center map for user to pan and find their backyard
+  map.setView([40.3772, -105.6167]); // Default: Estes Park area
+}
+
+// Auto-detect location on load
+if (navigator.geolocation) {
+  navigator.geolocation.getCurrentPosition(pos => {
+    const lat = pos.coords.latitude;
+    const lng = pos.coords.longitude;
+    map.setView([lat, lng], 17);
+    state.currentLat = lat;
+    state.currentLng = lng;
+  }, () => {}, { timeout: 5000 });
+}
+
+// Save on page hide
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) saveState();
+});
+
+// Save trail periodically while tracking
+setInterval(() => {
+  if (state.trailActive && state.trailPoints.length > 0) {
+    saveState();
+  }
+}, 5000);
+
+// Animate fog wisps
+setInterval(() => {
+  drawFog();
+}, 100);
+</script>
+</body>
+</html>
